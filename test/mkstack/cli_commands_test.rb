@@ -6,7 +6,7 @@ require "tmpdir"
 require "yaml"
 
 describe Mkstack::CLI do
-  COMMANDS = %w[version kick_off mkdir md_export mk_light_table mk_link mk_canvas rsync_public push].freeze
+  COMMANDS = %w[version kick_off mkdir md_export org2md mk_light_table mk_link mk_canvas rsync_public push].freeze
 
   def build_cli(options = {})
     Mkstack::CLI.new([], options, {})
@@ -29,6 +29,25 @@ describe Mkstack::CLI do
   it "旧Rake taskと同名のsubcommandを公開する" do
     COMMANDS.each do |command|
       _(Mkstack::CLI.tasks).must_include command
+    end
+  end
+
+  it "org2mdは変換済みでも親の設定にsource_formatを追加する" do
+    Dir.mktmpdir do |directory|
+      child = File.join(directory, "section")
+      FileUtils.mkdir_p(child)
+      File.write(File.join(child, "readme.org"), "* Section\n")
+      File.write(File.join(child, "readme.md"), "# Section\n")
+      configuration = Mkstack::Configuration.new(directory)
+      original = "---\n:lecture: demo\n:server_info:\n# keep this comment\n  :server_url: https://example.org\n"
+      File.write(configuration.path, original)
+      args = ["org2md", "-C", child]
+
+      capture_io { Mkstack::CLI.start(args) }
+      capture_io { Mkstack::CLI.start(args) }
+
+      _(File.read(configuration.path)).must_equal(original + ":source_format: markdown\n")
+      _(File.exist?(File.join(child, ".hc_config.yaml"))).must_equal false
     end
   end
 
@@ -308,6 +327,7 @@ describe Mkstack::CLI do
       output, = capture_io { Mkstack::CLI.start(["help", "mk_link"]) }
 
       _(output).must_include "semi_lattice.yamlのnodes順"
+      _(output).must_include "source_formatがorgならEmacs，markdownならPandoc"
       _(output).wont_include "light_tableの順序"
     end
 
@@ -474,12 +494,44 @@ describe Mkstack::CLI do
 
       Mkstack::CanvasBuilder.stub(:new, factory) { cli.build }
 
-      _(received).must_equal [{ root: "/tmp/demo", max_level: 4, open: false }]
+      _(received).must_equal [
+        { root: "/tmp/demo", max_level: 4, open: false, source_format: "org" }
+      ]
       _(events).must_equal %i[export graph layout render view]
+    end
+
+    it "Markdown projectのsource_formatをbuilderへ渡す" do
+      Dir.mktmpdir do |directory|
+        Mkstack::Configuration.new(directory).install(source_format: "markdown")
+        received = nil
+        builder = Object.new
+        builder.define_singleton_method(:export) { true }
+        factory = lambda do |**arguments|
+          received = arguments
+          builder
+        end
+        cli = Mkstack::CanvasCLI.new([], { directory: directory, level: 2 }, {})
+
+        Mkstack::CanvasBuilder.stub(:new, factory) { cli.export }
+
+        _(received[:source_format]).must_equal "markdown"
+      end
     end
   end
 
   describe "rsync_public" do
+    it "Markdown optionを同期へ渡す" do
+      calls = []
+      synchronizer = Object.new
+      synchronizer.define_singleton_method(:public_repository) { |**arguments| calls << arguments }
+      cli = build_cli(markdown: true)
+      cli.define_singleton_method(:sync) { |_marker| synchronizer }
+
+      cli.rsync_public
+
+      _(calls).must_equal [{ markdown: true }]
+    end
+
     it "public repositoryへの同期を委譲する" do
       calls = []
       synchronizer = Object.new
@@ -540,6 +592,18 @@ describe Mkstack::CLI do
   end
 
   describe "push" do
+    it "Org optionをWeb同期へ渡す" do
+      calls = []
+      synchronizer = Object.new
+      synchronizer.define_singleton_method(:server) { |**arguments| calls << arguments }
+      cli = build_cli(with_org: true, dry_run: true)
+      cli.define_singleton_method(:sync) { |_marker| synchronizer }
+
+      cli.push
+
+      _(calls).must_equal [{ with_org: true }]
+    end
+
     it "nested directoryから親projectの設定とrootを使う" do
       Dir.mktmpdir do |project_root|
         nested = File.join(project_root, "c1_section", "images")

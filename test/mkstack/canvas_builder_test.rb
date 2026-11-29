@@ -7,6 +7,8 @@ require "tmpdir"
 require "yaml"
 
 describe Mkstack::CanvasBuilder do
+  MARKDOWN_FIXTURE_ROOT = File.expand_path("../fixtures/md_stack", __dir__)
+
   def org_source(title:, export_name: nil, image: nil)
     export = export_name ? "#+EXPORT_FILE_NAME: #{export_name}\n" : ""
     icon = image ? "[[file:./#{image}]]\n" : ""
@@ -120,6 +122,71 @@ describe Mkstack::CanvasBuilder do
     end.must_raise Mkstack::Error
 
     _(error.message).must_include "1以上"
+  end
+
+  it "MarkdownをPandocでexportしてsource情報からgraphを生成する" do
+    Dir.mktmpdir do |directory|
+      FileUtils.cp_r("#{MARKDOWN_FIXTURE_ROOT}/.", directory)
+      commands = []
+      runner = lambda do |command, root|
+        commands << command
+        if command.first == "fake-pandoc"
+          destination = command.fetch(command.index("--output") + 1)
+          source = command.last
+          title = File.read(File.join(root, source))[/^title:\s*(.+)$/, 1]
+          File.write(
+            File.join(root, destination),
+            "<html><head><title>#{title}</title></head><body></body></html>"
+          )
+        end
+        true
+      end
+      output = StringIO.new
+      builder = Mkstack::CanvasBuilder.new(
+        root: directory,
+        max_level: 2,
+        source_format: "markdown",
+        pandoc: "fake-pandoc",
+        output: output,
+        error: StringIO.new,
+        command_runner: runner
+      )
+
+      exported = builder.export
+      builder.graph
+
+      _(exported).must_equal(
+        "c1_section/readme.md" => "c1_section/readme.html",
+        "readme.md" => "readme.html"
+      )
+      _(commands.map(&:first)).must_equal %w[fake-pandoc fake-pandoc]
+      root_markdown = File.read(File.join(directory, "readme.md"))
+      section_markdown = File.read(File.join(directory, "c1_section", "readme.md"))
+      _(root_markdown).must_include "[prev_button](c1_section/readme.html)"
+      _(root_markdown).must_include "[up_button](./canvas.html)"
+      _(root_markdown).must_include "[next_button](c1_section/readme.html)"
+      _(section_markdown).must_include "[prev_button](../readme.html)"
+      _(section_markdown).must_include "[up_button](../canvas.html)"
+      _(section_markdown).must_include "[next_button](../readme.html)"
+
+      graph = YAML.load_file(File.join(directory, ".semi_lattice", "dir_node_edge.yaml"))
+      _(graph[:nodes].map { |node| node[:file_path] }).must_equal [
+        "readme.html", "c1_section/readme.html"
+      ]
+      _(graph[:nodes].map { |node| node[:icon_path] }).must_equal [
+        "dummy_icon.png", "c1_section/dummy_icon.png"
+      ]
+      _(graph[:edges]).must_equal [{ from: 1, to: 2 }]
+      _(output.string).must_include "Markdown／HTML 2件"
+    end
+  end
+
+  it "未知のsource formatを拒否する" do
+    error = _ do
+      Mkstack::CanvasBuilder.new(root: Dir.pwd, source_format: "textile")
+    end.must_raise Mkstack::Error
+
+    _(error.message).must_include "orgまたはmarkdown"
   end
 
   it "Org fileがなければexportを中止する" do

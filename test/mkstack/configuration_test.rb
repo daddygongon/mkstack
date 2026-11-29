@@ -68,6 +68,17 @@ describe Mkstack::Configuration do
     end
   end
 
+  it "source_formatを更新しても設定行のコメントを残す" do
+    Dir.mktmpdir do |directory|
+      configuration = Mkstack::Configuration.new(directory)
+      File.write(configuration.path, "---\n:source_format: 'org' # markup\n:lecture: demo\n")
+
+      _(configuration.update_source_format("markdown")).must_equal true
+
+      _(File.read(configuration.path)).must_equal "---\n:source_format: markdown # markup\n:lecture: demo\n"
+    end
+  end
+
   it "未知のsource_formatを拒否する" do
     Dir.mktmpdir do |directory|
       configuration = Mkstack::Configuration.new(directory)

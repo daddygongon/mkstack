@@ -35,6 +35,7 @@ bundle exec exe/mkstack help
 bundle exec exe/mkstack kick_off
 bundle exec exe/mkstack mkdir c1_new_section
 bundle exec exe/mkstack mk_light_table -L 3
+bundle exec exe/mkstack mk_link
 bundle exec exe/mkstack mk_canvas help
 bundle exec exe/mkstack mk_canvas export -L 2
 bundle exec exe/mkstack mk_canvas graph -L 2
@@ -47,10 +48,11 @@ bundle exec exe/mkstack rsync_public --dry-run
 bundle exec exe/mkstack push dry_run
 ```
 
-`mk_canvas`は，対象階層のOrg fileについて次を順に行います．
+`mk_canvas`は`.hc_config.yaml`の`source_format`を参照し，対象階層のOrgまたは
+Markdown fileについて次を順に行います．
 
-1. `prev`／`up`／`next` buttonを更新し，EmacsでHTMLへexportする
-2. Org／HTMLのdirectory階層から`.semi_lattice/dir_node_edge.yaml`を生成する
+1. `prev`／`up`／`next` buttonを更新し，OrgはEmacs，MarkdownはPandocでHTMLへexportする
+2. source／HTMLのdirectory階層から`.semi_lattice/dir_node_edge.yaml`を生成する
 3. `hc view -n`でnodeを配置し，`.semi_lattice/semi_lattice.yaml`を生成する
 4. `semi_lattice.yaml`から`canvas.html`を生成する
 
@@ -61,7 +63,7 @@ bundle exec exe/mkstack push dry_run
 `build`では各工程の前に次のように確認します．
 
 ```text
-export: Org文書からHTMLファイルを生成しますか？ y(es)/n(o)/a(bort): (y)
+export: source文書からHTMLファイルを生成しますか？ y(es)/n(o)/a(bort): (y)
 ```
 
 `y`または`yes`で実行，`n`または`no`でその工程だけをskip，`a`または`abort`で
@@ -71,6 +73,11 @@ build全体を中断します．Enterだけならdefaultの`y`になります．
 
 `mk_canvas`だけを指定した場合は`build`として扱います．旧command名の
 `refresh_html`，`prepare`，`all`は提供していません．
+
+`mk_link`も`.hc_config.yaml`の`source_format`を参照します．Org projectでは
+`[[file:...][prev_button]]`形式を更新してEmacsでHTMLへ変換し，Markdown projectでは
+`[prev_button](...)`形式を更新してPandocでHTMLへ変換します．リンク順には
+`.semi_lattice/semi_lattice.yaml`のnode順を使用します．
 
 `mkstack -h`，`mkstack -T`でtop-levelのsubcommand一覧を，
 `mkstack mk_canvas -h`で`mk_canvas`のsubcommand一覧を表示できます．
@@ -99,6 +106,18 @@ Org projectとして扱います．MarkdownをHTMLへ変換するには次を実
 mkstack md_export -L 2
 ```
 
+Org fileを同じdirectoryのMarkdownへ一括変換するには`org2md`を使います．
+Orgのタイトル，著者，言語，スタイルシートは，Markdown冒頭のYAML front matterの
+`title:`，`author:`，`lang:`，`css:`へ引き継ぎます．
+Org原本は残り，既存のMarkdownはskipされます．上書きする場合だけ`--force`を指定します．
+正常終了時は，対象directoryから親へ遡って最寄りの`.hc_config.yaml`を探し，
+見つかった場合は`:source_format: markdown`を設定します．
+
+```bash
+mkstack org2md -C ../multi_scale_md -L 3
+mkstack org2md -C ../multi_scale_md -L 3 --force
+```
+
 `mk_canvas`，`mkdir`，`mk_light_table`，`mk_link`は，起動したdirectoryを基準に
 相対pathを解決します．`-C PATH`を指定した場合は，そのdirectoryが基準です．
 `mk_light_table`と`mk_link`は親directoryの`.hc_config.yaml`を設定として読みますが，
@@ -108,6 +127,25 @@ mkstack md_export -L 2
 `.hc_config.yaml`を探し，その所在directoryを対象に実行します．設定fileがない状態の
 `kick_off`だけは，起動directoryへ新しい`.hc_config.yaml`を作成します．
 `rsync_public`と`push`は設定fileが見つからない場合，自動生成せず終了します．
+
+```bash
+mkstack rsync_public --markdown --dry-run
+mkstack rsync_public --markdown
+mkstack push --with-org --dry-run
+mkstack push --with-org
+```
+
+`rsync_public --markdown`は公開対象を一時directoryに集めてからPandocで変換し，
+Orgを除いた結果を設定済みの`public_repository_dir`に同期します．既存のMarkdownは優先し，
+HTMLや画像はコピーします．`hidden_*`，`.git`，作業用設定などは除外し，
+通常の`.rsync_filter`と，あれば公開用の`.rsync_filter_md`を適用します．
+公開用directoryはprojectの外に置きます．同期時には公開先だけにあるfileを削除し，
+公開先の`.git`は保持します．
+
+`push --with-org`は公開用directoryを土台に，対応するMarkdownがある公開対象の
+Org原本を現在のprojectから補い，一時directoryからWebへ同期します．
+原本の更新後は，先に`rsync_public --markdown`で対応するMarkdownを更新してください．
+どちらのオプションも一時directory内では準備を実行し，`--dry-run`は最後の同期差分を表示します．
 
 ## Development
 

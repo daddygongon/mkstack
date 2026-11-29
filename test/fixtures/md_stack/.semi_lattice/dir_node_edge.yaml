@@ -1,0 +1,15 @@
+---
+:nodes:
+- :id: 1
+  :name: readme_root
+  :type: icon
+  :file_path: readme.html
+  :icon_path: dummy_icon.png
+- :id: 2
+  :name: c1 readme
+  :type: icon
+  :file_path: c1_section/readme.html
+  :icon_path: c1_section/dummy_icon.png
+:edges:
+- :from: 1
+  :to: 2

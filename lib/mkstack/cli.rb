@@ -6,6 +6,7 @@ require "thor"
 require_relative "canvas_builder"
 require_relative "configuration"
 require_relative "markdown_exporter"
+require_relative "org_to_markdown_converter"
 require_relative "script_runner"
 require_relative "sync"
 
@@ -23,7 +24,7 @@ module Mkstack
 
   class CanvasCLI < Thor
     BUILD_STEPS = [
-      [:export, "Org文書からHTMLファイルを生成"],
+      [:export, "source文書からHTMLファイルを生成"],
       [:graph, "HTMLファイル群からノード・エッジ定義を生成"],
       [:layout, "ノード・エッジ定義に表示座標を付与"],
       [:render, "配置済みデータからcanvas.htmlを生成"]
@@ -45,9 +46,10 @@ module Mkstack
                  default: 2,
                  desc: "対象ファイルを探索する最大階層"
 
-    desc "export", "Org文書からHTMLファイルを生成"
+    desc "export", "設定されたsource文書からHTMLファイルを生成"
     long_desc <<~DESC, wrap: false
-      対象directory内のOrg fileについてprev／up／next linkを更新し，EmacsでHTMLへexportします．
+      対象directory内のOrgまたはMarkdown fileについてprev／up／next linkを更新し，HTMLへexportします．
+      .hc_config.yamlのsource_formatがmarkdownならPandoc，それ以外はEmacsを使用します．
       -Lで対象fileを探索する最大階層を指定できます．前工程は自動実行しません．
 
       使用例:
@@ -163,11 +165,21 @@ module Mkstack
       end
 
       def builder(open: false)
-        CanvasBuilder.new(root: start_directory, max_level: options[:level].to_i, open: open)
+        CanvasBuilder.new(
+          root: start_directory,
+          max_level: options[:level].to_i,
+          open: open,
+          source_format: canvas_source_format
+        )
       end
 
       def start_directory
         @start_directory ||= File.expand_path(options[:directory] || Dir.pwd)
+      end
+
+      def canvas_source_format
+        root = Configuration.find_root(start_directory)
+        root ? Configuration.new(root).source_format : "org"
       end
     end
   end
@@ -308,6 +320,34 @@ module Mkstack
       MarkdownExporter.new(root: working_directory, max_level: options[:level].to_i).call
     end
 
+    desc "org2md", "Org文書をMarkdownへ一括変換"
+    long_desc <<~DESC, wrap: false
+      対象directory内のOrg fileをPandocで同名のMarkdown fileへ変換します．
+      Org原本は変更しません．既存のMarkdown fileはskipし，--forceを指定した場合だけ上書きします．
+      -Lで対象fileを探索する最大階層を指定できます．
+      正常終了時は，対象directoryから親へ遡って見つかった最寄りの.hc_config.yamlをMarkdown用に更新します．
+
+      使用例:
+        mkstack org2md
+        mkstack org2md -C ../multi_scale_md -L 3
+        mkstack org2md -C ../multi_scale_md -L 3 --force
+    DESC
+    method_option :level, aliases: "-L", type: :numeric, default: 2,
+                          desc: "対象fileを探索する最大階層"
+    method_option :force, aliases: "-f", type: :boolean, default: false,
+                          desc: "既存のMarkdown fileを上書き"
+    def org2md
+      result = OrgToMarkdownConverter.new(
+        root: working_directory,
+        max_level: options[:level].to_i,
+        force: options[:force]
+      ).call
+      if File.file?(configuration.path) && configuration.update_source_format("markdown")
+        say "#{configuration.path}に :source_format: markdown を設定しました．"
+      end
+      result
+    end
+
     desc "mk_light_table", "light_table.yamlとHTMLを生成"
     long_desc <<~DESC, wrap: false
       対象directoryのHTML／画像fileを探索し，light_table.yamlと一覧HTMLを生成します．
@@ -332,61 +372,70 @@ module Mkstack
       runner.run("generate_html.rb") if options[:generate_html]
     end
 
-    desc "mk_link", "semi_lattice.yamlのnodes順にOrgのprev/up/next linkを更新"
+    desc "mk_link", "semi_lattice.yamlのnodes順にsourceのprev/up/next linkを更新"
     long_desc <<~DESC, wrap: false
-      .semi_lattice/semi_lattice.yamlのnodes順に，各Org fileのprev／up／next linkを更新します．
-      更新後はEmacsで対象Org fileをHTMLへexportします．
-      処理中は対象Org fileと設定するlinkを表示し，markerがない項目には手修正用のlinkを表示します．
-      --verboseを指定するとEmacsの詳細出力も表示します．
+      .semi_lattice/semi_lattice.yamlのnodes順に，各source fileのprev／up／next linkを更新します．
+      source_formatがorgならEmacs，markdownならPandocでHTMLへ変換します．
+      処理中は対象source fileと設定するlinkを表示し，markerがない項目には手修正用のlinkを表示します．
+      --verboseを指定するとHTML変換commandの詳細出力も表示します．
 
       使用例:
         mkstack mk_link
         mkstack mk_link --verbose
         mkstack mk_link -C docs
     DESC
-    method_option :verbose, type: :boolean, default: false, desc: "Emacsの出力を含む詳細を表示"
+    method_option :verbose, type: :boolean, default: false, desc: "HTML変換commandの詳細を表示"
     def mk_link
       ensure_configuration!
       arguments = options[:verbose] ? ["--verbose"] : []
       runner.run("mk_link.rb", "--config", configuration.path, *arguments)
     end
 
-    desc "mk_canvas SUBCOMMAND ...ARGS", "Orgからcanvas.htmlを段階的に生成"
+    desc "mk_canvas SUBCOMMAND ...ARGS", "OrgまたはMarkdownからcanvas.htmlを段階的に生成"
     subcommand "mk_canvas", CanvasCLI
 
     desc "rsync_public [dry_run]", "公開用repositoryへ同期"
     long_desc <<~DESC, wrap: false
       設定fileのprojectをpublic_repository_dirへrsyncで同期します．
+      --markdownを指定すると，一時directoryでOrgをMarkdownへ変換し，Org原本を除いた公開用コピーを同期します．
       -n／--dry-runまたは互換引数dry_runを指定すると，fileを変更せず同期内容だけを確認できます．
       設定fileは対象directoryから親へ遡って探索します．
 
       使用例:
         mkstack rsync_public
         mkstack rsync_public --dry-run
+        mkstack rsync_public --markdown --dry-run
         mkstack rsync_public dry_run
     DESC
     method_option :dry_run, aliases: "-n", type: :boolean, default: false,
                             desc: "fileを変更せず同期内容を表示"
+    method_option :markdown, type: :boolean, default: false,
+                             desc: "一時directoryでOrgをMarkdownに変換"
     def rsync_public(marker = nil)
-      sync(marker).public_repository
+      synchronizer = sync(marker)
+      options[:markdown] ? synchronizer.public_repository(markdown: true) : synchronizer.public_repository
     end
 
     desc "push [dry_run]", "公開用repositoryをweb serverへ同期"
     long_desc <<~DESC, wrap: false
       public_repository_dirを設定済みweb serverへrsyncで同期します．
+      --with-orgを指定すると，対応する公開MarkdownがあるOrg原本をprojectから補って同期します．
       本実行では同期後に公開URLをbrowserで開きます．dry-runではfileを変更せずbrowserも開きません．
       -n／--dry-runのほか，互換引数dry_runも使用できます．
 
       使用例:
         mkstack push
         mkstack push --dry-run
+        mkstack push --with-org --dry-run
         mkstack push dry_run
     DESC
     method_option :dry_run, aliases: "-n", type: :boolean, default: false,
                             desc: "fileを変更せず同期内容を表示"
+    method_option :with_org, type: :boolean, default: false,
+                             desc: "公開Markdownに対応するOrg原本をWebに追加"
     def push(marker = nil)
       synchronizer = sync(marker)
-      url = synchronizer.server
+      url = options[:with_org] ? synchronizer.server(with_org: true) : synchronizer.server
       run_external("open", url) unless dry_run?(marker)
     end
 

@@ -6,6 +6,8 @@ require "pathname"
 require "rbconfig"
 require "yaml"
 
+require_relative "markdown_exporter"
+
 module Mkstack
   class CanvasBuilder
     INPUT_YAML = Pathname.new(".semi_lattice/dir_node_edge.yaml").freeze
@@ -13,18 +15,25 @@ module Mkstack
     IMAGE_EXTENSIONS = %w[avif bmp gif heic heif ico jpe jpeg jpg jxl png svg tif tiff webp].freeze
     STACK_ICON = ".semi_lattice/icons/stack.png"
     FOLDER_ICON = ".semi_lattice/icons/folder.png"
+    SOURCE_FORMATS = %w[org markdown].freeze
 
     def initialize(root:, max_level: 2, open: false, emacs: ENV.fetch("EMACS", "emacs"),
+                   pandoc: ENV.fetch("PANDOC", "pandoc"), source_format: "org",
                    output: $stdout, error: $stderr, command_runner: nil)
       @root = Pathname.new(root).expand_path
       @max_level = Integer(max_level)
       @open = open
       @emacs = emacs
+      @pandoc = pandoc
+      @source_format = source_format.to_s
       @output = output
       @error = error
       @command_runner = command_runner || method(:system_command)
 
       raise Error, "LEVELは1以上で指定してください．" if @max_level < 1
+      unless SOURCE_FORMATS.include?(@source_format)
+        raise Error, "source_formatはorgまたはmarkdownで指定してください: #{@source_format}"
+      end
     end
 
     def call
@@ -34,7 +43,7 @@ module Mkstack
     end
 
     def build
-      @output.puts "[1/4] Org buttonsを更新し，HTMLを生成します．"
+      @output.puts "[1/4] #{source_label} buttonsを更新し，HTMLを生成します．"
       export
 
       @output.puts "[2/4] Canvas配置用graphを生成します．"
@@ -48,41 +57,43 @@ module Mkstack
     end
 
     def export
-      orgs = org_files
-      raise Error, "対象となるOrg fileが見つかりませんでした．" if orgs.empty?
+      sources = source_files
+      raise Error, "対象となる#{source_label} fileが見つかりませんでした．" if sources.empty?
 
-      html_by_org = orgs.to_h { |org| [org, org_export_path(org)] }
-      rewrite_buttons(orgs, html_by_org)
+      html_by_source = sources.to_h { |source| [source, source_export_path(source)] }
+      rewrite_buttons(sources, html_by_source)
+
+      return export_markdown if @source_format == "markdown"
 
       init_file = File.expand_path("~/.emacs.d/init.el")
       arguments = [
         "--batch", "-l", init_file,
         "--eval", "(setq inhibit-message t message-log-max nil)"
       ]
-      orgs.each { |org| arguments.concat [org, "-f", "org-html-export-to-html"] }
+      sources.each { |source| arguments.concat [source, "-f", "org-html-export-to-html"] }
       arguments << "--kill"
       run!(@emacs, *arguments)
 
-      html_by_org.each do |org, html|
+      html_by_source.each do |source, html|
         raise Error, "HTMLが生成されませんでした: #{html}" unless absolute(html).file?
 
-        @output.puts "#{org} -> #{html}"
+        @output.puts "#{source} -> #{html}"
       end
-      html_by_org
+      html_by_source
     end
 
     def graph
-      html_by_org = org_files.to_h { |org| [org, org_export_path(org)] }
-      org_by_html = html_by_org.invert
+      html_by_source = source_files.to_h { |source| [source, source_export_path(source)] }
+      source_by_html = html_by_source.invert
       files = html_files
       if files.empty?
         raise Error, "Canvas対象のHTMLがありません．先に `mkstack mk_canvas export` を実行してください．"
       end
 
       FileUtils.mkdir_p(absolute(INPUT_YAML.dirname))
-      File.write(absolute(INPUT_YAML), YAML.dump(build_graph(files, org_by_html)))
+      File.write(absolute(INPUT_YAML), YAML.dump(build_graph(files, source_by_html)))
 
-      @output.puts "#{INPUT_YAML} を生成しました（Org／HTML #{files.length}件）．"
+      @output.puts "#{INPUT_YAML} を生成しました（#{source_label}／HTML #{files.length}件）．"
       files.each { |file| @output.puts "  - #{file}" }
       INPUT_YAML
     end
@@ -137,11 +148,23 @@ module Mkstack
       files_at_level("org")
     end
 
+    def markdown_files
+      files_at_level("md")
+    end
+
+    def source_files
+      @source_format == "markdown" ? markdown_files : org_files
+    end
+
     def html_files
       files_at_level("html").reject { |file| file == "canvas.html" }
     end
 
     def org_text(file)
+      source_text(file)
+    end
+
+    def source_text(file)
       File.read(absolute(file), encoding: "UTF-8", invalid: :replace, undef: :replace)
     end
 
@@ -158,8 +181,18 @@ module Mkstack
       path.to_s
     end
 
+    def source_export_path(file)
+      return org_export_path(file) if @source_format == "org"
+
+      Pathname.new(file).sub_ext(".html").to_s
+    end
+
     def org_title(text)
       text[/^#\+TITLE:\s*(.+?)\s*$/i, 1]&.strip
+    end
+
+    def markdown_title(text)
+      text[/^title:\s*(.+?)\s*$/i, 1]&.strip&.sub(/\A(["'])(.*)\1\z/, "\\2")
     end
 
     def org_icon_path(file, text = org_text(file))
@@ -183,6 +216,40 @@ module Mkstack
       nil
     end
 
+    def markdown_icon_path(file, text = source_text(file))
+      image_pattern = IMAGE_EXTENSIONS.join("|")
+      image_regexp = /!\[[^\]]*\]\(<?([^\s)>]+\.(?:#{image_pattern}))>?(?:\s+["'][^)]*["'])?\)/i
+      fence = nil
+
+      text.each_line do |line|
+        if (marker = line[/^\s*(`{3,}|~{3,})/, 1])
+          fence = fence ? nil : marker[0]
+          next
+        end
+        next if fence
+
+        source = line[image_regexp, 1]
+        next unless source
+        next if source.match?(%r{\A(?:[a-z][a-z0-9+.-]*:|//|/)}i)
+
+        return Pathname.new(file).dirname.join(source.sub(%r{\A\./}, "")).cleanpath.to_s
+      end
+
+      nil
+    end
+
+    def source_label
+      @source_format == "markdown" ? "Markdown" : "Org"
+    end
+
+    def source_title(text)
+      @source_format == "markdown" ? markdown_title(text) : org_title(text)
+    end
+
+    def source_icon_path(file)
+      @source_format == "markdown" ? markdown_icon_path(file) : org_icon_path(file)
+    end
+
     def html_title(html)
       title = html[/<title\b[^>]*>(.*?)<\/title>/mi, 1]
       return unless title
@@ -190,24 +257,24 @@ module Mkstack
       CGI.unescapeHTML(title.gsub(/<[^>]+>/, "").gsub(/\s+/, " ").strip)
     end
 
-    def node_name(html_file, org_file = nil)
+    def node_name(html_file, source_file = nil)
       html_path = absolute(html_file)
       if html_path.file?
         title = html_title(File.read(html_path, encoding: "UTF-8", invalid: :replace, undef: :replace))
         return title if title && !title.empty?
       end
 
-      title = org_title(org_text(org_file)) if org_file
+      title = source_title(source_text(source_file)) if source_file
       title || Pathname.new(html_file).basename(".html").to_s.tr("_-", " ")
     end
 
-    def html_node(id, html_file, org_file = nil, fallback_icon: FOLDER_ICON)
+    def html_node(id, html_file, source_file = nil, fallback_icon: FOLDER_ICON)
       {
         id: id,
-        name: node_name(html_file, org_file),
+        name: node_name(html_file, source_file),
         type: "icon",
         file_path: html_file,
-        icon_path: (org_file && org_icon_path(org_file)) || fallback_icon
+        icon_path: (source_file && source_icon_path(source_file)) || fallback_icon
       }
     end
 
@@ -226,45 +293,63 @@ module Mkstack
       end
     end
 
-    def relative_link(from_org, target_html)
-      relative = Pathname.new(target_html).relative_path_from(Pathname.new(from_org).dirname).to_s
+    def relative_link(from_source, target_html)
+      relative = Pathname.new(target_html).relative_path_from(Pathname.new(from_source).dirname).to_s
       relative.include?(File::SEPARATOR) ? relative : "./#{relative}"
     end
 
-    def rewrite_buttons(orgs, html_by_org)
-      pages = orgs.map { |org| html_by_org.fetch(org) }
+    def rewrite_buttons(sources, html_by_source)
+      pages = sources.map { |source| html_by_source.fetch(source) }
 
-      orgs.each_with_index do |org, index|
+      sources.each_with_index do |source, index|
         targets = {
           "prev_button" => pages[(index - 1) % pages.length],
           "up_button" => "canvas.html",
           "next_button" => pages[(index + 1) % pages.length]
         }
-        path = absolute(org)
+        path = absolute(source)
         original = File.read(path, encoding: "UTF-8")
         lines = original.lines
         replaced = {}
 
         lines.each_with_index do |line, line_index|
-          break if line.match?(/^\*+\s/)
+          break if @source_format == "org" && line.match?(/^\*+\s/)
 
           targets.each do |button, target|
-            next if replaced[button] || !line.include?("[#{button}]]")
+            next if replaced[button]
 
-            lines[line_index] = "[[file:#{relative_link(org, target)}][#{button}]]\n"
+            if @source_format == "markdown"
+              pattern = /\[#{Regexp.escape(button)}\]\([^)]+\)/
+              next unless line.match?(pattern)
+
+              lines[line_index] = line.sub(pattern, "[#{button}](#{relative_link(source, target)})")
+            else
+              next unless line.include?("[#{button}]]")
+
+              lines[line_index] = "[[file:#{relative_link(source, target)}][#{button}]]\n"
+            end
             replaced[button] = true
-            break
           end
         end
 
         missing = targets.keys - replaced.keys
-        @error.puts "buttonsが見つかりません: #{org} (#{missing.join(", ")})" unless missing.empty?
+        @error.puts "buttonsが見つかりません: #{source} (#{missing.join(", ")})" unless missing.empty?
         updated = lines.join
         File.write(path, updated) if updated != original
       end
     end
 
-    def build_graph(files, org_by_html)
+    def export_markdown
+      MarkdownExporter.new(
+        root: @root,
+        max_level: @max_level,
+        pandoc: @pandoc,
+        output: @output,
+        command_runner: @command_runner
+      ).call
+    end
+
+    def build_graph(files, source_by_html)
       nodes = []
       edges = []
       directory_ids = {}
@@ -272,14 +357,15 @@ module Mkstack
       next_id = 1
 
       directories_for(files).each do |directory|
-        readme_org = directory == "." ? "readme.org" : File.join(directory, "readme.org")
-        representative_html = org_by_html.key(readme_org)
+        readme_source = directory == "." ? "readme.#{source_extension}" :
+          File.join(directory, "readme.#{source_extension}")
+        representative_html = source_by_html.key(readme_source)
         representative_html = nil unless files.include?(representative_html)
         directory_ids[directory] = next_id
 
         if representative_html
           fallback_icon = directory == "." ? STACK_ICON : FOLDER_ICON
-          nodes << html_node(next_id, representative_html, readme_org, fallback_icon: fallback_icon)
+          nodes << html_node(next_id, representative_html, readme_source, fallback_icon: fallback_icon)
           representative_files << representative_html
         else
           nodes << {
@@ -299,12 +385,16 @@ module Mkstack
 
       (files - representative_files).each do |file|
         parent = Pathname.new(file).dirname.to_s
-        nodes << html_node(next_id, file, org_by_html[file])
+        nodes << html_node(next_id, file, source_by_html[file])
         edges << { from: directory_ids.fetch(parent), to: next_id }
         next_id += 1
       end
 
       { nodes: nodes, edges: edges }
+    end
+
+    def source_extension
+      @source_format == "markdown" ? "md" : "org"
     end
 
     def run!(*command)

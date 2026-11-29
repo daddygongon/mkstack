@@ -7,6 +7,78 @@ require "yaml"
 require_relative "../test_helper"
 
 describe "mk_link.rb" do
+  it "Markdown linkをnode順に更新してPandocでHTMLへ変換する" do
+    Dir.mktmpdir do |directory|
+      FileUtils.mkdir_p(File.join(directory, ".semi_lattice"))
+      FileUtils.mkdir_p(File.join(directory, "c1_section"))
+      nodes = {
+        nodes: [
+          { name: "root", file_path: "readme.html" },
+          { name: "section", file_path: "c1_section/readme.html" }
+        ]
+      }
+      File.write(File.join(directory, ".semi_lattice", "semi_lattice.yaml"), YAML.dump(nodes))
+      File.write(
+        File.join(directory, ".hc_config.yaml"),
+        YAML.dump({ source_format: "markdown", source_html: "index.html" })
+      )
+      File.write(File.join(directory, "canvas.html"), "")
+      placeholders = <<~MARKDOWN
+        [prev_button](old-prev.html)
+        [up_button](old-up.html)
+        [next_button](old-next.html)
+      MARKDOWN
+      File.write(File.join(directory, "readme.md"), placeholders)
+      File.write(File.join(directory, "c1_section", "readme.md"), placeholders)
+
+      fake_bin = File.join(directory, "bin")
+      FileUtils.mkdir_p(fake_bin)
+      fake_pandoc = File.join(fake_bin, "pandoc")
+      File.write(fake_pandoc, <<~SH)
+        #!/bin/sh
+        output=""
+        while [ "$#" -gt 0 ]; do
+          if [ "$1" = "--output" ]; then
+            shift
+            output="$1"
+          fi
+          shift
+        done
+        printf '%s\n' '<html><title>Markdown</title></html>' > "$output"
+      SH
+      FileUtils.chmod("u+x", fake_pandoc)
+
+      script = File.expand_path("../../lib/mkstack/scripts/mk_link.rb", __dir__)
+      env = { "PATH" => "#{fake_bin}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}" }
+      output, error, status = Open3.capture3(
+        env,
+        RbConfig.ruby,
+        script,
+        "--config",
+        File.join(directory, ".hc_config.yaml"),
+        chdir: directory
+      )
+
+      assert status.success?, error
+      _(output).must_include "source format: markdown"
+      _(output).must_include "対象: readme.md"
+      _(output).must_include "対象: c1_section/readme.md"
+      _(output).must_include "Markdownリンクを更新し，HTMLへ変換しました（2 files）"
+
+      root_markdown = File.read(File.join(directory, "readme.md"))
+      _(root_markdown).must_include "[prev_button](c1_section/readme.html)"
+      _(root_markdown).must_include "[up_button](canvas.html)"
+      _(root_markdown).must_include "[next_button](c1_section/readme.html)"
+
+      section_markdown = File.read(File.join(directory, "c1_section", "readme.md"))
+      _(section_markdown).must_include "[prev_button](../readme.html)"
+      _(section_markdown).must_include "[up_button](../canvas.html)"
+      _(section_markdown).must_include "[next_button](../readme.html)"
+      _(File.file?(File.join(directory, "readme.html"))).must_equal true
+      _(File.file?(File.join(directory, "c1_section", "readme.html"))).must_equal true
+    end
+  end
+
   it "生成するOrgリンクを明示的なfileリンクにする" do
     Dir.mktmpdir do |directory|
       FileUtils.mkdir_p(File.join(directory, ".semi_lattice"))

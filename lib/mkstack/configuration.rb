@@ -63,6 +63,39 @@ module Mkstack
       normalize_source_format(load.fetch(:source_format, "org"))
     end
 
+    def update_source_format(source_format)
+      format = normalize_source_format(source_format)
+      config = load
+      return false if config[:source_format] == format
+
+      content = File.read(path)
+      newline = content.include?("\r\n") ? "\r\n" : "\n"
+      setting = ":source_format: #{format}"
+      if config.key?(:source_format)
+        content = content.sub(/^(:source_format:[ \t]*)[^#\r\n]*?([ \t]*(?:#[^\r\n]*)?\r?)$/) do
+          prefix, suffix = Regexp.last_match.captures
+          prefix += " " if prefix.end_with?(":")
+          suffix = " #{suffix}" if suffix.start_with?("#")
+          "#{prefix}#{format}#{suffix}"
+        end
+      elsif content.match?(/^\.\.\.(?:[ \t]|\r?$)/)
+        content = content.sub(/^\.\.\.(?:[ \t]|\r?$)/) { |marker| "#{setting}#{newline}#{marker}" }
+      else
+        content += newline unless content.empty? || content.end_with?("\n")
+        content += "#{setting}#{newline}"
+      end
+
+      updated = YAML.safe_load(content, permitted_classes: [Symbol], aliases: true)
+      unless updated == config.merge(source_format: format)
+        raise Error, "#{path}のsource_formatを更新できませんでした．"
+      end
+
+      File.write(path, content)
+      true
+    rescue Psych::SyntaxError => e
+      raise Error, "#{path}のsource_formatを更新できませんでした: #{e.message}"
+    end
+
     private
 
     def normalize_source_format(source_format)
