@@ -68,7 +68,7 @@ module Mkstack
       init_file = File.expand_path("~/.emacs.d/init.el")
       arguments = [
         "--batch", "-l", init_file,
-        "--eval", "(setq inhibit-message t message-log-max nil)"
+        "--eval", "(setq inhibit-message t message-log-max nil backtrace-on-error-noninteractive nil)"
       ]
       sources.each { |source| arguments.concat [source, "-f", "org-html-export-to-html"] }
       arguments << "--kill"

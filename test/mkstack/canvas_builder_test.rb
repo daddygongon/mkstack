@@ -84,6 +84,7 @@ describe Mkstack::CanvasBuilder do
 
       _(events.length).must_equal 4
       _(events[0].first).must_equal "fake-emacs"
+      _(events[0]).must_include "(setq inhibit-message t message-log-max nil backtrace-on-error-noninteractive nil)"
       _(events[0]).must_include "readme.org"
       _(events[0]).must_include "c1_section/readme.org"
       _(events[0]).must_include "c1_section/topic.org"
