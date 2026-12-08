@@ -149,14 +149,16 @@ function drawAll() {
       ctx.fillStyle = themeColor('--muted-foreground', '#52665d');
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
       ctx.fillText('image not found', node.x, node.y);
     }
     
-    // 画像の読み込み結果にかかわらずタイトルを表示
+    // hc view と同じく，ラベルの上端をノード中心の 35px 下に置く．
     ctx.fillStyle = themeColor('--muted-foreground', '#52665d');
-    ctx.font = `12px ${themeColor('--font-family-base', 'Arial, sans-serif')}`;
+    ctx.font = `14px ${themeColor('--font-family-base', 'Arial, sans-serif')}`;
     ctx.textAlign = 'center';
-    ctx.fillText(node.name, node.x, drawY + node.height + 15);
+    ctx.textBaseline = 'top';
+    ctx.fillText(node.name, node.x, node.y + 35);
   });
 }
 
