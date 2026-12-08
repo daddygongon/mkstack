@@ -68,11 +68,25 @@ module Mkstack
       init_file = File.expand_path("~/.emacs.d/init.el")
       arguments = [
         "--batch", "-l", init_file,
-        "--eval", "(setq inhibit-message t message-log-max nil backtrace-on-error-noninteractive nil)"
+        "--eval", "(setq inhibit-message t message-log-max nil backtrace-on-error-noninteractive nil)",
+        "--eval", <<~ELISP
+          (progn
+            (defvar mkstack-export-root default-directory)
+            (defun mkstack-export-org ()
+              (let ((source (file-relative-name buffer-file-name mkstack-export-root)))
+                (condition-case err
+                    (org-html-export-to-html)
+                  (error (error "%s: %s" source (error-message-string err)))))))
+        ELISP
       ]
-      sources.each { |source| arguments.concat [source, "-f", "org-html-export-to-html"] }
+      sources.each { |source| arguments.concat [source, "-f", "mkstack-export-org"] }
       arguments << "--kill"
-      run!(@emacs, *arguments)
+      result = @command_runner.call([@emacs, *arguments], @root.to_s)
+      if result.nil?
+        raise Error, "Emacsを起動できませんでした: #{@emacs}"
+      elsif !result
+        raise Error, "OrgからHTMLへの変換を中止しました．"
+      end
 
       html_by_source.each do |source, html|
         raise Error, "HTMLが生成されませんでした: #{html}" unless absolute(html).file?

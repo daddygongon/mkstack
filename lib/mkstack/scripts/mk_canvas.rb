@@ -15,6 +15,8 @@ data = YAML.load_file(yaml_file)
 # 2. ノードとエッジのデータを準備
 default_icon_paths = {
   'dir' => '.semi_lattice/icons/folder.png',
+  'dir_icon' => '.semi_lattice/icons/folder.png',
+  'document' => '.semi_lattice/icons/document.png',
   'stack' => '.semi_lattice/icons/stack.png'
 }.freeze
 
@@ -86,13 +88,22 @@ const edges = <%= JSON.pretty_generate(edges) %>;
 const nodeMap = new Map(nodes.map(node => [node.id, node]));
 
 const nodesWithIcons = nodes.filter(node => node.icon_path);
+// hc view（mk_semi_lattice 0.5.1）の画像ノードの描画寸法．
+const iconSizes = new Map([
+  ['icon', [120.96, 77.76]],
+  ['dir', [134.4, 86.4]],
+  ['dir_icon', [134.4, 86.4]],
+  ['document', [45.6, 67.2]],
+  ['stack', [80, 80]]
+]);
 const defaultIconWidth = 120;
 const defaultIconHeight = 90;
 
 // 画像を読み込めない場合にもラベルとクリック領域を残す
 nodes.forEach(node => {
-  node.width = defaultIconWidth;
-  node.height = defaultIconHeight;
+  const [width, height] = iconSizes.get(node.type) || [defaultIconWidth, defaultIconHeight];
+  node.width = width;
+  node.height = height;
   node.img = null;
   node.imageLoadError = false;
 });
@@ -155,10 +166,10 @@ function loadNodeImage(node) {
     const img = new Image();
 
     img.onload = () => {
-      // 元画像の縦横比を維持して高さを計算
-      const aspectRatio = img.naturalHeight / img.naturalWidth;
-      node.width = defaultIconWidth;
-      node.height = defaultIconWidth * aspectRatio;
+      // 寸法が定義されていない type では元画像の縦横比を維持する．
+      if (!iconSizes.has(node.type)) {
+        node.height = node.width * img.naturalHeight / img.naturalWidth;
+      }
       node.img = img;
       resolve();
     };
