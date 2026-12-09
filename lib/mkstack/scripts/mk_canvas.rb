@@ -15,8 +15,6 @@ data = YAML.load_file(yaml_file)
 # 2. ノードとエッジのデータを準備
 default_icon_paths = {
   'dir' => '.semi_lattice/icons/folder.png',
-  'dir_icon' => '.semi_lattice/icons/folder.png',
-  'document' => '.semi_lattice/icons/document.png',
   'stack' => '.semi_lattice/icons/stack.png'
 }.freeze
 
@@ -88,22 +86,13 @@ const edges = <%= JSON.pretty_generate(edges) %>;
 const nodeMap = new Map(nodes.map(node => [node.id, node]));
 
 const nodesWithIcons = nodes.filter(node => node.icon_path);
-// hc view（mk_semi_lattice 0.5.1）の画像ノードの描画寸法．
-const iconSizes = new Map([
-  ['icon', [120.96, 77.76]],
-  ['dir', [134.4, 86.4]],
-  ['dir_icon', [134.4, 86.4]],
-  ['document', [45.6, 67.2]],
-  ['stack', [80, 80]]
-]);
 const defaultIconWidth = 120;
 const defaultIconHeight = 90;
 
 // 画像を読み込めない場合にもラベルとクリック領域を残す
 nodes.forEach(node => {
-  const [width, height] = iconSizes.get(node.type) || [defaultIconWidth, defaultIconHeight];
-  node.width = width;
-  node.height = height;
+  node.width = defaultIconWidth;
+  node.height = defaultIconHeight;
   node.img = null;
   node.imageLoadError = false;
 });
@@ -149,16 +138,14 @@ function drawAll() {
       ctx.fillStyle = themeColor('--muted-foreground', '#52665d');
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
       ctx.fillText('image not found', node.x, node.y);
     }
     
-    // hc view と同じく，ラベルの上端をノード中心の 35px 下に置く．
+    // 画像の読み込み結果にかかわらずタイトルを表示
     ctx.fillStyle = themeColor('--muted-foreground', '#52665d');
-    ctx.font = `14px ${themeColor('--font-family-base', 'Arial, sans-serif')}`;
+    ctx.font = `12px ${themeColor('--font-family-base', 'Arial, sans-serif')}`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText(node.name, node.x, node.y + 35);
+    ctx.fillText(node.name, node.x, drawY + node.height + 15);
   });
 }
 
@@ -168,10 +155,10 @@ function loadNodeImage(node) {
     const img = new Image();
 
     img.onload = () => {
-      // 寸法が定義されていない type では元画像の縦横比を維持する．
-      if (!iconSizes.has(node.type)) {
-        node.height = node.width * img.naturalHeight / img.naturalWidth;
-      }
+      // 元画像の縦横比を維持して高さを計算
+      const aspectRatio = img.naturalHeight / img.naturalWidth;
+      node.width = defaultIconWidth;
+      node.height = defaultIconWidth * aspectRatio;
       node.img = img;
       resolve();
     };

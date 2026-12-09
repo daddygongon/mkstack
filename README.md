@@ -36,6 +36,7 @@ bundle exec exe/mkstack kick_off
 bundle exec exe/mkstack mkdir c1_new_section
 bundle exec exe/mkstack mk_light_table -L 3
 bundle exec exe/mkstack mk_link
+bundle exec exe/mkstack dark_mode_images readme.html
 bundle exec exe/mkstack mk_canvas help
 bundle exec exe/mkstack mk_canvas export -L 2
 bundle exec exe/mkstack mk_canvas graph -L 2
@@ -44,6 +45,7 @@ bundle exec exe/mkstack mk_canvas render -L 2
 bundle exec exe/mkstack mk_canvas view
 bundle exec exe/mkstack mk_canvas build -L 2 --open
 bundle exec exe/mkstack mk_canvas build -L 2 --yes
+bundle exec exe/mkstack sync_styles --dry-run
 bundle exec exe/mkstack rsync_public --dry-run
 bundle exec exe/mkstack push dry_run
 ```
@@ -78,6 +80,35 @@ build全体を中断します．Enterだけならdefaultの`y`になります．
 `[[file:...][prev_button]]`形式を更新してEmacsでHTMLへ変換し，Markdown projectでは
 `[prev_button](...)`形式を更新してPandocでHTMLへ変換します．リンク順には
 `.semi_lattice/semi_lattice.yaml`のnode順を使用します．
+
+`dark_mode_images HTML_FILE`は，書き出し済みのHTMLファイル1件を更新します．
+HTMLからの相対パスが `./deck/deck.002.png` の画像に対し，
+`./deck_dark/deck_dark.002.png` があればダークモード用の `picture` 要素を追加します．
+対象HTMLの相対パスは現在のディレクトリ，または `-C` で指定したディレクトリを基準にします．
+
+### 共通CSSの同期
+
+`mkstack sync_styles` は，mkstack同梱の共通CSSを登録済みのHyperCardディレクトリへ同期します．
+同期先の一覧はPCごとに `~/.config/mkstack/sync_styles.yaml` に置きます．
+`--config PATH` で別の設定ファイルを指定できます．
+
+```yaml
+targets:
+  - path: ~/Desktop/lecture_26f/multi_scale/**
+    layout: hidden
+  - path: ~/al_110_ortho/docs
+    layout: docs
+    wrapper_dirs:
+      - s0_abstract
+```
+
+`hidden` はドット付きのCSS名を使い，`docs` はドットなしのCSS名と節用のリンクボタンCSSを使います．
+末尾が `/**` の同期先では，`*readme*.org`，`*readme*.md`，`*canvas*.html`
+のいずれかを持つディレクトリが対象になります．相対パスは設定ファイルの位置が基準です．
+旧 `sync_styles.yaml` から移行する場合，`targets` を引き継ぎ，`source_dir: bin/templates`
+を省くと同梱のCSSが使われます．独自の原本を使う場合は `source_dir` にその場所を指定します．
+
+`mkstack sync_styles --dry-run` で更新予定を確認し，`mkstack sync_styles` で反映します．
 
 `mkstack -h`，`mkstack -T`でtop-levelのsubcommand一覧を，
 `mkstack mk_canvas -h`で`mk_canvas`のsubcommand一覧を表示できます．

@@ -5,9 +5,11 @@ require "thor"
 
 require_relative "canvas_builder"
 require_relative "configuration"
+require_relative "dark_mode_images"
 require_relative "markdown_exporter"
 require_relative "org_to_markdown_converter"
 require_relative "script_runner"
+require_relative "style_sync"
 require_relative "sync"
 
 module Mkstack
@@ -320,6 +322,22 @@ module Mkstack
       MarkdownExporter.new(root: working_directory, max_level: options[:level].to_i).call
     end
 
+    desc "dark_mode_images HTML_FILE", "HTMLのスライド画像にダークモード切り替えを追加"
+    long_desc <<~DESC, wrap: false
+      指定されたHTMLファイル1件を更新します．スライド画像のsrcから名前と番号を取り出し，
+      同じHTMLを基準に対応する _dark フォルダとPNGを探します．
+      対応画像がある場合にpicture要素を追加します．HTMLの相対パスは作業ディレクトリを基準にします．
+
+      使用例:
+        mkstack dark_mode_images readme.html
+        mkstack dark_mode_images c115_courtyards_which_live/readme.html -C pattern_language
+    DESC
+    def dark_mode_images(html_file)
+      html_path = File.expand_path(html_file, working_directory)
+      changed = DarkModeImages.update(html_path)
+      say "#{changed ? 'updated' : 'unchanged'} #{html_path}"
+    end
+
     desc "org2md", "Org文書をMarkdownへ一括変換"
     long_desc <<~DESC, wrap: false
       対象directory内のOrg fileをPandocで同名のMarkdown fileへ変換します．
@@ -393,6 +411,24 @@ module Mkstack
 
     desc "mk_canvas SUBCOMMAND ...ARGS", "OrgまたはMarkdownからcanvas.htmlを段階的に生成"
     subcommand "mk_canvas", CanvasCLI
+
+    desc "sync_styles", "共通CSSを設定ファイルに登録されたディレクトリへ同期"
+    long_desc <<~DESC, wrap: false
+      ~/.config/mkstack/sync_styles.yamlのtargetsに登録されたディレクトリへ共通CSSを配布します．
+      --config PATHで別の設定ファイルを指定できます．同期先の相対パスは設定ファイルの位置が基準です．
+      --dry-runでファイルに書き込まず更新予定を表示します．
+
+      使用例:
+        mkstack sync_styles --dry-run
+        mkstack sync_styles --config sync_styles.yaml
+    DESC
+    method_option :config, type: :string, desc: "同期先を記録したYAMLファイル"
+    method_option :dry_run, aliases: "-n", type: :boolean, default: false, desc: "更新予定を表示"
+    def sync_styles
+      config = options[:config]
+      config_path = config ? File.expand_path(config, working_directory) : StyleSync.default_config_path
+      StyleSync.new(config_path: config_path, source_dir: TEMPLATES_DIR, dry_run: options[:dry_run]).call
+    end
 
     desc "rsync_public [dry_run]", "公開用repositoryへ同期"
     long_desc <<~DESC, wrap: false

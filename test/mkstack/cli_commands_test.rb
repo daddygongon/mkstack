@@ -6,7 +6,9 @@ require "tmpdir"
 require "yaml"
 
 describe Mkstack::CLI do
-  COMMANDS = %w[version kick_off mkdir md_export org2md mk_light_table mk_link mk_canvas rsync_public push].freeze
+  COMMANDS = %w[
+    version kick_off mkdir md_export dark_mode_images org2md mk_light_table mk_link mk_canvas sync_styles rsync_public push
+  ].freeze
 
   def build_cli(options = {})
     Mkstack::CLI.new([], options, {})
@@ -26,9 +28,56 @@ describe Mkstack::CLI do
     )
   end
 
-  it "旧Rake taskと同名のsubcommandを公開する" do
+  it "主要なsubcommandを公開する" do
     COMMANDS.each do |command|
       _(Mkstack::CLI.tasks).must_include command
+    end
+  end
+
+  describe "dark_mode_images" do
+    it "指定したHTMLだけを更新し，対応画像がないタグと既存のpictureを保持する" do
+      Dir.mktmpdir do |directory|
+        card = File.join(directory, "card")
+        dark_dir = File.join(card, "deck_dark")
+        FileUtils.mkdir_p(dark_dir)
+        FileUtils.touch(File.join(dark_dir, "deck_dark.002.png"))
+
+        image = %(<img alt="Slide > 1" data-src="./deck/deck.999.png" src="./deck/deck.002.png" />)
+        existing = "<picture>#{image}</picture>"
+        missing = %(<img src="./deck/deck.003.png" alt="Missing" />)
+        original = "<!-- #{image} -->\r\n<p>#{image}</p>\r\n#{existing}\r\n#{missing}\r\n"
+        expected = original.sub("<p>#{image}</p>", <<~HTML.chomp)
+          <p><picture><source media="(prefers-color-scheme: dark)" srcset="./deck_dark/deck_dark.002.png" />#{image}</picture></p>
+        HTML
+
+        target = File.join(card, "slides.html")
+        other = File.join(card, "readme.html")
+        File.binwrite(target, original)
+        File.binwrite(other, original)
+        args = ["dark_mode_images", "card/slides.html", "-C", directory]
+
+        output, = capture_io { Mkstack::CLI.start(args) }
+        _(output).must_equal "updated #{target}\n"
+        _(File.binread(target)).must_equal expected
+        _(File.binread(other)).must_equal original
+
+        output, = capture_io { Mkstack::CLI.start(args) }
+        _(output).must_equal "unchanged #{target}\n"
+        _(File.binread(target)).must_equal expected
+      end
+    end
+
+    it "ディレクトリ，存在しないHTML，Orgファイルを拒否する" do
+      Dir.mktmpdir do |directory|
+        FileUtils.mkdir_p(File.join(directory, "card.html"))
+        File.write(File.join(directory, "readme.org"), "* Section\n")
+
+        %w[card.html missing.html readme.org].each do |name|
+          error = _ { Mkstack::CLI.start(["dark_mode_images", name, "-C", directory]) }
+                  .must_raise Mkstack::Error
+          _(error.message).must_include name
+        end
+      end
     end
   end
 
