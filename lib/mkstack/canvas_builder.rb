@@ -18,7 +18,7 @@ module Mkstack
     SOURCE_FORMATS = %w[org markdown].freeze
 
     def initialize(root:, max_level: 2, open: false, emacs: ENV.fetch("EMACS", "emacs"),
-                   pandoc: ENV.fetch("PANDOC", "pandoc"), source_format: "org",
+                   pandoc: ENV.fetch("PANDOC", "pandoc"), source_format: "org", source_glob: nil,
                    output: $stdout, error: $stderr, command_runner: nil)
       @root = Pathname.new(root).expand_path
       @max_level = Integer(max_level)
@@ -26,6 +26,7 @@ module Mkstack
       @emacs = emacs
       @pandoc = pandoc
       @source_format = source_format.to_s
+      @source_glob = source_glob
       @output = output
       @error = error
       @command_runner = command_runner || method(:system_command)
@@ -167,7 +168,24 @@ module Mkstack
     end
 
     def source_files
+      return files_matching_source_glob if @source_glob
+
       @source_format == "markdown" ? markdown_files : org_files
+    end
+
+    def files_matching_source_glob
+      pattern = Pathname.new(@source_glob)
+      if pattern.absolute? || pattern.each_filename.first == ".."
+        raise Error, "GLOBは対象directoryからの相対pathで指定してください: #{@source_glob}"
+      end
+
+      Dir.glob(@source_glob, base: @root.to_s).filter_map do |path|
+        relative = Pathname.new(path).cleanpath
+        next if relative.each_filename.first == ".."
+        next unless absolute(relative).file?
+
+        relative.to_s
+      end.sort
     end
 
     def html_files
@@ -360,7 +378,7 @@ module Mkstack
         pandoc: @pandoc,
         output: @output,
         command_runner: @command_runner
-      ).call
+      ).call(sources: source_files)
     end
 
     def build_graph(files, source_by_html)

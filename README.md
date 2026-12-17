@@ -39,6 +39,7 @@ bundle exec exe/mkstack mk_link
 bundle exec exe/mkstack dark_mode_images readme.html
 bundle exec exe/mkstack mk_canvas help
 bundle exec exe/mkstack mk_canvas export -L 2
+bundle exec exe/mkstack mk_canvas export -G './d*_*/readme.org'
 bundle exec exe/mkstack mk_canvas graph -L 2
 bundle exec exe/mkstack mk_canvas layout -L 2
 bundle exec exe/mkstack mk_canvas render -L 2
@@ -52,6 +53,10 @@ bundle exec exe/mkstack push dry_run
 
 `mk_canvas`は`.hc_config.yaml`の`source_format`を参照し，対象階層のOrgまたは
 Markdown fileについて次を順に行います．
+
+`mk_canvas export`で`-G`を指定すると，`-C`の対象directoryを基準にsource文書を
+globで選択できます．この場合，source文書の探索では`-G`が`-L`より優先されます．
+shellによる事前展開を避けるため，globは引用符で囲んでください．
 
 1. `prev`／`up`／`next` buttonを更新し，OrgはEmacs，MarkdownはPandocでHTMLへexportする
 2. source／HTMLのdirectory階層から`.semi_lattice/dir_node_edge.yaml`を生成する

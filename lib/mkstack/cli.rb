@@ -47,16 +47,22 @@ module Mkstack
                  type: :numeric,
                  default: 2,
                  desc: "対象ファイルを探索する最大階層"
+    class_option :glob,
+                 aliases: "-G",
+                 type: :string,
+                 desc: "source文書を対象directoryからのglobで指定（-Lより優先）"
 
     desc "export", "設定されたsource文書からHTMLファイルを生成"
     long_desc <<~DESC, wrap: false
       対象directory内のOrgまたはMarkdown fileについてprev／up／next linkを更新し，HTMLへexportします．
       .hc_config.yamlのsource_formatがmarkdownならPandoc，それ以外はEmacsを使用します．
-      -Lで対象fileを探索する最大階層を指定できます．前工程は自動実行しません．
+      -Lで対象fileを探索する最大階層を指定できます．-Gを指定するとsource文書の探索にglobを使用し，-Lより優先します．
+      globは対象directoryを基準に評価されるため，shellによる展開を避けるには引用符で囲んでください．前工程は自動実行しません．
 
       使用例:
         mkstack mk_canvas export -L 2
         mkstack mk_canvas export -C docs -L 3
+        mkstack mk_canvas export -G './d*_*/readme.org'
     DESC
     def export
       builder.export
@@ -171,7 +177,8 @@ module Mkstack
           root: start_directory,
           max_level: options[:level].to_i,
           open: open,
-          source_format: canvas_source_format
+          source_format: canvas_source_format,
+          source_glob: options[:glob]
         )
       end
 

@@ -456,6 +456,10 @@ describe Mkstack::CLI do
       end
       _(build_output).must_include "--yes"
       _(build_output).must_include "確認せず全工程を実行"
+
+      export_output, = capture_io { Mkstack::CLI.start(["mk_canvas", "help", "export"]) }
+      _(export_output).must_include "-G"
+      _(export_output).must_include "./d*_*/readme.org"
     end
 
     it "各subcommandを対応する独立工程だけ実行する" do
@@ -532,7 +536,7 @@ describe Mkstack::CLI do
       end
       cli = Mkstack::CanvasCLI.new(
         [],
-        { directory: "/tmp/demo", level: 4, open: true, yes: true },
+        { directory: "/tmp/demo", level: 4, glob: "./d*_*/readme.org", open: true, yes: true },
         {}
       )
       cli.define_singleton_method(:ask) { |*| raise "質問してはいけません" }
@@ -544,7 +548,10 @@ describe Mkstack::CLI do
       Mkstack::CanvasBuilder.stub(:new, factory) { cli.build }
 
       _(received).must_equal [
-        { root: "/tmp/demo", max_level: 4, open: false, source_format: "org" }
+        {
+          root: "/tmp/demo", max_level: 4, open: false, source_format: "org",
+          source_glob: "./d*_*/readme.org"
+        }
       ]
       _(events).must_equal %i[export graph layout render view]
     end

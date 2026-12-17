@@ -17,8 +17,7 @@ module Mkstack
       raise Error, "LEVELは1以上で指定してください．" if @max_level < 1
     end
 
-    def call
-      sources = markdown_files
+    def call(sources: markdown_files)
       raise Error, "対象となるMarkdown fileが見つかりませんでした．" if sources.empty?
 
       sources.to_h do |source|

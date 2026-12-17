@@ -200,6 +200,35 @@ describe Mkstack::CanvasBuilder do
     end
   end
 
+  it "source globを指定すると一致するOrg fileだけをexportする" do
+    Dir.mktmpdir do |directory|
+      FileUtils.mkdir_p(File.join(directory, "d1_topic"))
+      FileUtils.mkdir_p(File.join(directory, "c1_section"))
+      File.write(File.join(directory, "d1_topic", "readme.org"), org_source(title: "Target"))
+      File.write(File.join(directory, "c1_section", "readme.org"), org_source(title: "Ignored"))
+      commands = []
+      runner = lambda do |command, root|
+        commands << command
+        File.write(File.join(root, "d1_topic", "readme.html"), "<title>Target</title>")
+        true
+      end
+      builder = Mkstack::CanvasBuilder.new(
+        root: directory,
+        source_glob: "./d*_*/readme.org",
+        emacs: "fake-emacs",
+        output: StringIO.new,
+        error: StringIO.new,
+        command_runner: runner
+      )
+
+      exported = builder.export
+
+      _(exported).must_equal("d1_topic/readme.org" => "d1_topic/readme.html")
+      _(commands.first).must_include "d1_topic/readme.org"
+      _(commands.first).wont_include "c1_section/readme.org"
+    end
+  end
+
   it "graphはexportを実行せず既存HTMLから生成する" do
     Dir.mktmpdir do |directory|
       FileUtils.mkdir_p(File.join(directory, "c1_section"))
